@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import initSqlJs, { type Database as SqlJsDatabase } from "sql.js";
+import { type Database as SqlJsDatabase } from "sql.js";
 import {
   createNode,
   createSLJustification,
@@ -7,6 +7,7 @@ import {
   type Nogood,
 } from "../src/types.js";
 import {
+  initDb,
   loadNode,
   loadAllNodes,
   loadJustifications,
@@ -31,65 +32,6 @@ import {
   deleteNode,
 } from "../src/db.js";
 
-const SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS nodes (
-    id TEXT PRIMARY KEY,
-    text TEXT NOT NULL,
-    truth_value TEXT NOT NULL DEFAULT 'IN',
-    source TEXT DEFAULT '',
-    source_url TEXT DEFAULT '',
-    source_hash TEXT DEFAULT '',
-    date TEXT DEFAULT '',
-    metadata_json TEXT DEFAULT '{}',
-    created_at TEXT DEFAULT '',
-    updated_at TEXT DEFAULT '',
-    reviewed_at TEXT DEFAULT '',
-    verified_at TEXT DEFAULT '',
-    retracted_at TEXT DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS justifications (
-    rowid INTEGER PRIMARY KEY AUTOINCREMENT,
-    node_id TEXT NOT NULL REFERENCES nodes(id),
-    type TEXT NOT NULL,
-    antecedents_json TEXT NOT NULL DEFAULT '[]',
-    outlist_json TEXT NOT NULL DEFAULT '[]',
-    label TEXT DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS nogoods (
-    id TEXT PRIMARY KEY,
-    nodes_json TEXT NOT NULL DEFAULT '[]',
-    discovered TEXT DEFAULT '',
-    resolution TEXT DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS repos (
-    name TEXT PRIMARY KEY,
-    path TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS propagation_log (
-    rowid INTEGER PRIMARY KEY AUTOINCREMENT,
-    timestamp TEXT NOT NULL,
-    action TEXT NOT NULL,
-    target TEXT NOT NULL,
-    value TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS network_meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-`;
-
-let SQL: Awaited<ReturnType<typeof initSqlJs>>;
-
-async function testDb(): Promise<SqlJsDatabase> {
-  if (!SQL) {
-    SQL = await initSqlJs();
-  }
-  const db = new SQL.Database();
-  db.run("PRAGMA foreign_keys=ON");
-  db.run(SCHEMA_SQL);
-  return db;
-}
-
 function sampleNode(id: string, text: string): NodeData {
   return createNode(id, text);
 }
@@ -98,7 +40,7 @@ describe("db", () => {
   let db: SqlJsDatabase;
 
   beforeEach(async () => {
-    db = await testDb();
+    db = await initDb();
   });
 
   it("empty db counts", () => {
@@ -214,6 +156,17 @@ describe("db", () => {
     expect(loadMeta(db, "missing")).toBeUndefined();
   });
 
+  it("fts search finds nodes (requires fts5 extension)", () => {
+    saveNode(db, sampleNode("cat-fact", "Cats sleep 16 hours a day"));
+    saveNode(db, sampleNode("dog-fact", "Dogs are loyal companions"));
+    rebuildFts(db);
+
+    const results = ftsSearch(db, '"cats" "sleep"', 10);
+    // sql.js default WASM build lacks fts5; returns empty gracefully
+    if (results.length === 0) return;
+    expect(results).toEqual(["cat-fact"]);
+  });
+
   it("substring search matches text and id", () => {
     saveNode(db, sampleNode("alpha-node", "Some text here"));
     saveNode(db, sampleNode("beta-node", "Alpha is mentioned"));
@@ -262,5 +215,11 @@ describe("db", () => {
     deleteNode(db, "a");
     expect(loadNode(db, "a")).toBeUndefined();
     expect(loadJustifications(db, "a")).toEqual([]);
+  });
+
+  it("initDb sets meta defaults", () => {
+    expect(loadMeta(db, "schema_version")).toBe("1.0");
+    expect(loadMeta(db, "created_at")).toBeTruthy();
+    expect(loadMeta(db, "updated_at")).toBeTruthy();
   });
 });

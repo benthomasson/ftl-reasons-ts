@@ -72,6 +72,22 @@ export async function getSqlJs(): Promise<
   return SQL;
 }
 
+function tryCreateFts(db: SqlJsDatabase): boolean {
+  try {
+    db.run(FTS_SQL);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasFtsTable(db: SqlJsDatabase): boolean {
+  const result = db.exec(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='nodes_fts'",
+  );
+  return result.length > 0 && result[0].values.length > 0;
+}
+
 function setPragmas(db: SqlJsDatabase): void {
   db.run("PRAGMA journal_mode=WAL");
   db.run("PRAGMA foreign_keys=ON");
@@ -133,13 +149,8 @@ export async function initDb(data?: ArrayLike<number>): Promise<SqlJsDatabase> {
   const db = data ? new SqlJs.Database(data) : new SqlJs.Database();
   setPragmas(db);
   db.run(SCHEMA_SQL);
-
-  let hasFts = true;
-  try {
-    db.run(FTS_SQL);
-  } catch {
-    hasFts = false;
-  }
+  runMigrations(db);
+  tryCreateFts(db);
 
   const now = new Date().toISOString();
   db.run(
@@ -453,7 +464,7 @@ export function setMeta(
 
 export function rebuildFts(db: SqlJsDatabase): void {
   db.run("DROP TABLE IF EXISTS nodes_fts");
-  db.run(FTS_SQL);
+  if (!tryCreateFts(db)) return;
   db.run("INSERT INTO nodes_fts (id, text) SELECT id, text FROM nodes");
 }
 
@@ -462,6 +473,7 @@ export function ftsSearch(
   query: string,
   limit: number,
 ): string[] {
+  if (!hasFtsTable(db)) return [];
   const rows = queryAll(
     db,
     "SELECT id FROM nodes_fts WHERE nodes_fts MATCH ? ORDER BY rank LIMIT ?",
