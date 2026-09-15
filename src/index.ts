@@ -1,0 +1,42 @@
+export {
+  type NodeData,
+  type Justification,
+  type Nogood,
+  createNode,
+  createSLJustification,
+  isPremise,
+  beliefsType,
+} from "./types.js";
+
+export { Network } from "./tms.js";
+
+export {
+  type Database,
+  getSqlJs,
+  openDb,
+  initDb,
+  loadNode,
+  loadAllNodes,
+  loadJustifications,
+  loadAllJustifications,
+  loadNogoods,
+  loadMeta,
+  loadRepos,
+  saveNode,
+  saveJustification,
+  deleteJustification,
+  updateNodeTruth,
+  updateNodeMetadata,
+  updateNodeField,
+  saveNogood,
+  logPropagation,
+  loadPropagationLog,
+  setMeta,
+  rebuildFts,
+  ftsSearch,
+  substringSearch,
+  nodeCount,
+  justificationCountForNode,
+  nogoodCount,
+  deleteNode,
+} from "./db.js";

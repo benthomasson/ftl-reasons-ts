@@ -1,0 +1,28 @@
+{
+  "name": "ftl-reasons-ts",
+  "version": "0.1.0",
+  "description": "TypeScript Truth Maintenance System (TMS) engine",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/sql.js": "^1.4.11",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "sql.js": "^1.11.0"
+  }
+}
