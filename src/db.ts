@@ -63,11 +63,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
 
 let SQL: Awaited<ReturnType<typeof initSqlJs>> | null = null;
 
-export async function getSqlJs(): Promise<
-  Awaited<ReturnType<typeof initSqlJs>>
-> {
+export async function getSqlJs(
+  config?: Parameters<typeof initSqlJs>[0],
+): Promise<Awaited<ReturnType<typeof initSqlJs>>> {
   if (!SQL) {
-    SQL = await initSqlJs();
+    SQL = await initSqlJs(config);
   }
   return SQL;
 }
@@ -136,16 +136,22 @@ function runMigrations(db: SqlJsDatabase): void {
   }
 }
 
-export async function openDb(data?: ArrayLike<number>): Promise<SqlJsDatabase> {
-  const SqlJs = await getSqlJs();
+export async function openDb(
+  data?: ArrayLike<number>,
+  sqlJsConfig?: Parameters<typeof initSqlJs>[0],
+): Promise<SqlJsDatabase> {
+  const SqlJs = await getSqlJs(sqlJsConfig);
   const db = data ? new SqlJs.Database(data) : new SqlJs.Database();
   setPragmas(db);
   runMigrations(db);
   return db;
 }
 
-export async function initDb(data?: ArrayLike<number>): Promise<SqlJsDatabase> {
-  const SqlJs = await getSqlJs();
+export async function initDb(
+  data?: ArrayLike<number>,
+  sqlJsConfig?: Parameters<typeof initSqlJs>[0],
+): Promise<SqlJsDatabase> {
+  const SqlJs = await getSqlJs(sqlJsConfig);
   const db = data ? new SqlJs.Database(data) : new SqlJs.Database();
   setPragmas(db);
   db.run(SCHEMA_SQL);
@@ -236,6 +242,58 @@ export function loadNode(
 export function loadAllNodes(db: SqlJsDatabase): NodeData[] {
   const rows = queryAll(db, `SELECT ${NODE_COLUMNS} FROM nodes`);
   return rows.map(rowToNode);
+}
+
+export function loadNodesPaginated(
+  db: SqlJsDatabase,
+  limit: number,
+  offset: number,
+  status?: string | null,
+): NodeData[] {
+  if (status) {
+    const rows = queryAll(
+      db,
+      `SELECT ${NODE_COLUMNS} FROM nodes WHERE truth_value = ? LIMIT ? OFFSET ?`,
+      [status, limit, offset],
+    );
+    return rows.map(rowToNode);
+  }
+  const rows = queryAll(
+    db,
+    `SELECT ${NODE_COLUMNS} FROM nodes LIMIT ? OFFSET ?`,
+    [limit, offset],
+  );
+  return rows.map(rowToNode);
+}
+
+export function countNodes(
+  db: SqlJsDatabase,
+  status?: string | null,
+): number {
+  if (status) {
+    const row = queryOne(
+      db,
+      "SELECT COUNT(*) as count FROM nodes WHERE truth_value = ?",
+      [status],
+    );
+    return (row?.count as number) ?? 0;
+  }
+  const row = queryOne(db, "SELECT COUNT(*) as count FROM nodes");
+  return (row?.count as number) ?? 0;
+}
+
+export function justificationCountMap(
+  db: SqlJsDatabase,
+): Map<string, number> {
+  const rows = queryAll(
+    db,
+    "SELECT node_id, COUNT(*) as cnt FROM justifications GROUP BY node_id",
+  );
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    map.set(row.node_id as string, row.cnt as number);
+  }
+  return map;
 }
 
 function rowToJustification(row: Record<string, unknown>): Justification {
@@ -487,6 +545,66 @@ export function substringSearch(
   query: string,
   limit: number,
 ): string[] {
+  const pattern = `%${query}%`;
+  const rows = queryAll(
+    db,
+    "SELECT id FROM nodes WHERE text LIKE ? OR id LIKE ? LIMIT ?",
+    [pattern, pattern, limit],
+  );
+  return rows.map((r) => r.id as string);
+}
+
+export function smartSearch(
+  db: SqlJsDatabase,
+  query: string,
+  limit: number,
+): string[] {
+  const terms = query.split(/\s+/).filter(Boolean);
+
+  if (hasFtsTable(db)) {
+    // FTS5 AND — all terms must match
+    const ftsAndQuery = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(" ");
+    try {
+      const rows = queryAll(
+        db,
+        "SELECT id FROM nodes_fts WHERE nodes_fts MATCH ? ORDER BY rank LIMIT ?",
+        [ftsAndQuery, limit],
+      );
+      if (rows.length > 0) return rows.map((r) => r.id as string);
+    } catch { /* malformed query — fall through */ }
+
+    // FTS5 OR fallback — rank by how many terms match
+    if (terms.length > 1) {
+      const ftsOrQuery = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ");
+      try {
+        const rows = queryAll(
+          db,
+          "SELECT id FROM nodes_fts WHERE nodes_fts MATCH ? ORDER BY rank LIMIT ?",
+          [ftsOrQuery, limit],
+        );
+        if (rows.length > 0) return rows.map((r) => r.id as string);
+      } catch { /* fall through */ }
+    }
+  }
+
+  // Multi-term substring fallback: AND logic
+  if (terms.length > 1) {
+    const conditions = terms.map(() => "(text LIKE ? OR id LIKE ?)").join(" AND ");
+    const params: unknown[] = [];
+    for (const t of terms) {
+      const p = `%${t}%`;
+      params.push(p, p);
+    }
+    params.push(limit);
+    const rows = queryAll(
+      db,
+      `SELECT id FROM nodes WHERE ${conditions} LIMIT ?`,
+      params,
+    );
+    if (rows.length > 0) return rows.map((r) => r.id as string);
+  }
+
+  // Single-term substring
   const pattern = `%${query}%`;
   const rows = queryAll(
     db,
