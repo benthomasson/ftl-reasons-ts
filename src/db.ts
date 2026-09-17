@@ -554,6 +554,10 @@ export function substringSearch(
   return rows.map((r) => r.id as string);
 }
 
+function ftsEscape(term: string): string {
+  return term.replace(/"/g, '""');
+}
+
 export function smartSearch(
   db: SqlJsDatabase,
   query: string,
@@ -562,8 +566,8 @@ export function smartSearch(
   const terms = query.split(/\s+/).filter(Boolean);
 
   if (hasFtsTable(db)) {
-    // FTS5 AND — all terms must match
-    const ftsAndQuery = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(" ");
+    // FTS5 AND with prefix matching — all terms must match
+    const ftsAndQuery = terms.map((t) => `"${ftsEscape(t)}" *`).join(" ");
     try {
       const rows = queryAll(
         db,
@@ -573,14 +577,45 @@ export function smartSearch(
       if (rows.length > 0) return rows.map((r) => r.id as string);
     } catch { /* malformed query — fall through */ }
 
-    // FTS5 OR fallback — rank by how many terms match
+    // FTS5 OR with prefix matching — rank by how many terms match
     if (terms.length > 1) {
-      const ftsOrQuery = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ");
+      const ftsOrQuery = terms.map((t) => `"${ftsEscape(t)}" *`).join(" OR ");
       try {
         const rows = queryAll(
           db,
           "SELECT id FROM nodes_fts WHERE nodes_fts MATCH ? ORDER BY rank LIMIT ?",
           [ftsOrQuery, limit],
+        );
+        if (rows.length > 0) return rows.map((r) => r.id as string);
+      } catch { /* fall through */ }
+    }
+
+    // Progressive term dropping — try subsets, keeping longest terms first
+    if (terms.length > 2) {
+      const sorted = [...terms].sort((a, b) => b.length - a.length);
+      for (let size = terms.length - 1; size >= 2; size--) {
+        const subset = sorted.slice(0, size);
+        const ftsSubsetQuery = subset.map((t) => `"${ftsEscape(t)}" *`).join(" OR ");
+        try {
+          const rows = queryAll(
+            db,
+            "SELECT id FROM nodes_fts WHERE nodes_fts MATCH ? ORDER BY rank LIMIT ?",
+            [ftsSubsetQuery, limit],
+          );
+          if (rows.length > 0) return rows.map((r) => r.id as string);
+        } catch { /* fall through */ }
+      }
+    }
+
+    // Single best term — longest term as prefix match
+    if (terms.length > 1) {
+      const best = [...terms].sort((a, b) => b.length - a.length)[0];
+      const ftsSingleQuery = `"${ftsEscape(best)}" *`;
+      try {
+        const rows = queryAll(
+          db,
+          "SELECT id FROM nodes_fts WHERE nodes_fts MATCH ? ORDER BY rank LIMIT ?",
+          [ftsSingleQuery, limit],
         );
         if (rows.length > 0) return rows.map((r) => r.id as string);
       } catch { /* fall through */ }
