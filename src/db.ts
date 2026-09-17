@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS network_meta (
 
 const FTS_SQL = `
 CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
-    id, text, tokenize="porter unicode61"
+    id, text, tokenize="porter unicode61 tokenchars '-_'"
 );
 `;
 
